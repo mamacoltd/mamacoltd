@@ -7,27 +7,37 @@ on:
     branches: [main]
     paths:
       - 'search/build.py'
+      - 'search/front.py'
 
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: mamacat-search-catalog
   cancel-in-progress: false
 
 jobs:
   refresh:
+    if: github.repository == 'mamacoltd/mamacoltd' && github.ref == 'refs/heads/main' && vars.CAFE24_CLIENT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 22
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - name: Build and verify public product data
-        run: python3 -B search/build.py
-      - name: Publish a verified snapshot
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate the public catalog
+        env:
+          CAFE24_CLIENT_ID: ${{ vars.CAFE24_CLIENT_ID }}
+        run: python3 -B search/front.py
+      - name: Publish only the verified data files
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -- search/products.txt search/status.json
           if git diff --cached --quiet; then exit 0; fi
-          git commit -m 'Refresh public product search snapshot'
-          git push origin HEAD:main
+          git commit -m 'Refresh public product search snapshot' -- search/products.txt search/status.json
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
