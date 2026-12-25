@@ -3,11 +3,6 @@ on:
   schedule:
     - cron: '17 18 * * *' # 03:17 Asia/Seoul
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'search/build.py'
-      - 'search/front.py'
 
 permissions:
   contents: read
@@ -26,11 +21,21 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Check whether the first manual sync has succeeded
+        id: gate
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" || ( -s search/status.json && -s search/products.txt ) ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Waiting for the first verified manual run. No API requests made." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Validate the public catalog
+        if: steps.gate.outputs.ready == 'true'
         env:
           CAFE24_CLIENT_ID: ${{ vars.CAFE24_CLIENT_ID }}
         run: python3 -B search/front.py
       - name: Publish only the verified data files
+        if: steps.gate.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
