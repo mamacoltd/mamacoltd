@@ -28,8 +28,11 @@ def require(ok, message):
 
 
 class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        raise ValueError('API redirect refused')
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # 인증 헤더가 다른 호스트로 전달되지 않도록 리디렉션은 따라가지 않습니다.
+        destination = urlsplit(newurl)
+        same_api = destination.path.startswith('/api/v2/')
+        raise ValueError(f'API redirect refused: {code} {destination.hostname}, api_path={same_api}')
 
 
 def request(path, **params):
