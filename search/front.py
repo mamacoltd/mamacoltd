@@ -18,7 +18,8 @@ KST = timezone(timedelta(hours=9))
 COUNT = 100
 CATEGORIES = (4343, 4529, 3467, 160, 162, 169, 1083, 172, 164,
               166, 176, 167, 1037, 262, 4864, 5204, 2450, 1641)
-FIELDS = 'product_no,product_code,product_name,list_image,selling,sold_out,has_option'
+FIELDS = ('product_no,product_code,product_name,list_image,display,'
+          'exposure_limit_type,selling,sold_out,options')
 MAX_BYTES = 1_500_000
 
 
@@ -63,11 +64,17 @@ def request(path, **params):
 
 def to_row(item):
     # 게시 가능한 값은 이 네 가지로 한정합니다. 상품 설명, 가격, 회원 정보는 저장하지 않습니다.
-    if item.get('selling') != 'T' or item.get('display', 'T') != 'T':
+    if item.get('display') != 'T' or item.get('exposure_limit_type') != 'A':
         return None
-    if item.get('sold_out') != 'F' or item.get('has_option') != 'F':
+    if item.get('selling') != 'T' or item.get('sold_out') != 'F':
+        return None
+    # 목록 API에서는 options 하위 리소스로 옵션 사용 여부를 확인합니다.
+    options = item.get('options')
+    if not isinstance(options, dict) or options.get('has_option') != 'F':
         return None
     number = int(item['product_no'])
+    if str(options.get('product_no', number)) != str(number):
+        return None
     code = item['product_code']
     name = ' '.join(html.unescape(re.sub('<[^>]*>', '', item['product_name'])).split())
     path = urlsplit(item.get('list_image') or '').path.partition('/web/product/')[2]
@@ -87,9 +94,11 @@ def retrieve():
         seen = set()
         for offset in range(0, 5001, COUNT):
             page = request(f'categories/{category}/products', display_group=1,
-                           limit=COUNT, offset=offset, fields='product_no')['products']
+                           limit=COUNT, fields='product_no',
+                           **({'offset': offset} if offset else {}))['products']
             ids = [int(r['product_no']) for r in page]
-            require(len(ids) <= COUNT and not seen.intersection(ids), f'Category {category} page conflict')
+            require(len(set(ids)) == len(ids) <= COUNT and not seen.intersection(ids),
+                    f'Category {category} page conflict')
             seen.update(ids)
             order.update(dict.fromkeys(ids))
             if len(ids) < COUNT:
@@ -105,11 +114,12 @@ def retrieve():
     for start in range(0, len(ids), COUNT):
         group = ids[start:start+COUNT]
         products = request('products', limit=COUNT, product_no=','.join(map(str, group)),
-                           fields=FIELDS)['products']
-        by_id = {int(r['product_no']):r for r in products}
-        require(set(by_id) <= set(group) and len(by_id) >= len(group)*.95, 'Incomplete product response')
+                           embed='options', fields=FIELDS)['products']
+        by_id = {int(r['product_no']): r for r in products}
+        require(len(products) == len(by_id) and set(by_id) == set(group),
+                'Incomplete product response')
         for number in group:
-            row = to_row(by_id.get(number, {}))
+            row = to_row(by_id[number])
             if row:
                 rows.append(row)
     return rows
@@ -119,6 +129,8 @@ def publish(rows):
     # 새 목록 전체가 정상인 경우에만 두 파일을 함께 커밋합니다.
     file = FOLDER/'products.txt'
     today = datetime.now(KST)
+    for row in rows:
+        require(isinstance(row, list) and len(row) == 4, 'Unexpected fields')
     ids = {r[0] for r in rows}
     require(len(rows) == len(ids) and 4000 <= len(ids) <= 20000, 'Invalid catalog size')
     if file.exists():
