@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from catalog_parser import parse_listing, parse_priority
@@ -40,7 +40,11 @@ def read_page(path, **params):
         time.sleep((0.35, 2, 6)[attempt])
         try:
             with urlopen(request, timeout=20) as response:
-                check(response.geturl().startswith(ROOT), 'Unexpected redirect')
+                target = urlsplit(response.geturl())
+                allowed = {'sejun2523.cafe24.com','mamacat.co.kr','www.mamacat.co.kr'}
+                check(target.scheme == 'https' and target.netloc in allowed
+                      and target.path == '/skin-skin92/' + path,
+                      f'Unexpected redirect: {target.hostname}, path matches: {target.path.endswith(path)}')
                 data = response.read(5_000_001)
                 check(0 < len(data) <= 5_000_000, 'Page missing or oversized')
                 if response.headers.get('Content-Encoding') == 'gzip':
